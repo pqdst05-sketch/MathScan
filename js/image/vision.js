@@ -5,30 +5,43 @@ const order = p => {
   return [s[0], d[0], s[3], d[3]]; // TL, TR, BR, BL
 };
 export function detect(canvas) {
-  return ready() ? find(canvas, +document.querySelector('#sens').value) || find(canvas, 6) : null;
-}
-function find(canvas, t) {
   if (!ready()) return null;
+  const t = +document.querySelector('#sens').value;
   const k = Math.min(1, 600 / Math.max(canvas.width, canvas.height));
   const small = document.createElement('canvas');
   small.width = canvas.width * k; small.height = canvas.height * k;
   small.getContext('2d').drawImage(canvas, 0, 0, small.width, small.height);
-  const m = cv.imread(small), cs = new cv.MatVector(), h = new cv.Mat(), K = cv.Mat.ones(3, 3, cv.CV_8U);
-  cv.cvtColor(m, m, cv.COLOR_RGBA2GRAY); cv.GaussianBlur(m, m, new cv.Size(5, 5), 0);
-  cv.Canny(m, m, t, t * 3); cv.dilate(m, m, K);
-  cv.findContours(m, cs, h, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
-  let best = null, max = small.width * small.height * .2;
+  const gray = cv.imread(small), e = new cv.Mat(), K = cv.Mat.ones(5, 5, cv.CV_8U);
+  cv.cvtColor(gray, gray, cv.COLOR_RGBA2GRAY); cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
+  // thử lần lượt: biên theo độ nhạy, vùng sáng (giấy), biên rất nhạy
+  const ways = [
+    () => { cv.Canny(gray, e, t, t * 3); cv.dilate(e, e, K); },
+    () => { cv.threshold(gray, e, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU); cv.morphologyEx(e, e, cv.MORPH_CLOSE, K); cv.morphologyEx(e, e, cv.MORPH_OPEN, K); },
+    () => { cv.Canny(gray, e, 6, 18); cv.dilate(e, e, K); }
+  ];
+  let q = null;
+  for (const way of ways) { way(); q = quadIn(e, k); if (q) break; }
+  [gray, e, K].forEach(x => x.delete());
+  return q;
+}
+function quadIn(bin, k) {
+  const cs = new cv.MatVector(), h = new cv.Mat(), total = bin.cols * bin.rows;
+  cv.findContours(bin, cs, h, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
+  let best = null, max = total * .15;
   for (let i = 0; i < cs.size(); i++) {
-    const c = cs.get(i), a = new cv.Mat();
-    cv.approxPolyDP(c, a, .02 * cv.arcLength(c, true), true);
-    const area = Math.abs(cv.contourArea(a));
-    if (a.rows === 4 && area > max && cv.isContourConvex(a)) {
-      max = area;
-      best = order([0, 1, 2, 3].map(j => ({ x: a.data32S[j * 2] / k, y: a.data32S[j * 2 + 1] / k })));
+    const c = cs.get(i), hull = new cv.Mat(), a = new cv.Mat();
+    cv.convexHull(c, hull);
+    const size = cv.contourArea(hull), len = cv.arcLength(hull, true);
+    if (size > max && size < total * .97) for (const eps of [.02, .035, .05]) {
+      cv.approxPolyDP(hull, a, eps * len, true);
+      if (a.rows !== 4) continue;
+      const pts = order([0, 1, 2, 3].map(j => ({ x: a.data32S[j * 2] / k, y: a.data32S[j * 2 + 1] / k })));
+      if (new Set(pts).size === 4 && Math.abs(cv.contourArea(a)) > size * .85) { max = size; best = pts; }
+      break;
     }
-    c.delete(); a.delete();
+    c.delete(); hull.delete(); a.delete();
   }
-  [m, cs, h, K].forEach(x => x.delete());
+  cs.delete(); h.delete();
   return best;
 }
 export function check(canvas) {
@@ -39,7 +52,7 @@ export function check(canvas) {
   const light = cv.mean(m)[0]; cv.Laplacian(m, l, cv.CV_64F); cv.meanStdDev(l, mean, sd);
   const sharp = sd.data64F[0] ** 2;
   [m, l, mean, sd].forEach(x => x.delete());
-  return light < 70 ? 'Thiếu sáng' : sharp < 60 ? 'Ảnh còn mờ, giữ yên máy' : '';
+  return light < 70 ? 'Thiếu sáng' : sharp < 20 ? 'Ảnh còn mờ, giữ yên máy' : '';
 }
 // Giảm bóng: chia ảnh xám cho nền giấy ước lượng từ bản thu nhỏ
 function flatten(g) {
