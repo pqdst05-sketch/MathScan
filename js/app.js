@@ -53,6 +53,14 @@ async function remove(i) {
   await db.put('projects', project); await db.del('pages', id); render();
 }
 let fromCam = false, replace = null;
+// iOS trong một số app ép video toàn màn hình, che mất các nút
+function forcedFullscreen() {
+  if ($('#cam').hidden) return;
+  try { video.webkitExitFullscreen?.(); } catch {}
+  closeCamera();
+  msg('Trình duyệt này phóng camera toàn màn hình nên che mất nút. Hãy mở link bằng Safari, hoặc bấm Chọn ảnh rồi chọn Chụp ảnh.');
+}
+video.addEventListener('webkitbeginfullscreen', forcedFullscreen);
 async function openCamera() {
   fromCam = true;
   editing = null; $('#cam').hidden = false; $('#pause').textContent = 'Tạm dừng'; $('#count').textContent = `${project.pages.length} trang`;
